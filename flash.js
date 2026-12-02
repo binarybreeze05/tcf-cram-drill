@@ -383,7 +383,14 @@
       R.st.ok++;
       if (R.step.dynamic && MISSES[x.id]) { delete MISSES[x.id]; saveMisses(); }
       save(); updateStatus();
-      autoNext = setTimeout(advance, 380);
+      $('fb').innerHTML = 'Right. Tap anywhere or press Enter. <button class="fl-guess" id="guess">I guessed · ask again</button>';
+      $('guess').addEventListener('click', function (e) {
+        e.stopPropagation();   // a lucky pick counts as a miss: it comes back in the next check and in your misses
+        R.st.ok--;
+        if (R.st.redo.indexOf(x.id) < 0) R.st.redo.push(x.id);
+        MISSES[x.id] = (MISSES[x.id] || 0) + 1; saveMisses();
+        save(); advance();
+      });
     } else {
       btns[i].classList.add('wrong');
       if (R.st.redo.indexOf(x.id) < 0) R.st.redo.push(x.id);

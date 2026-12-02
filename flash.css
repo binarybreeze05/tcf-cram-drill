@@ -78,3 +78,4 @@
 .fl-tab span{font-size:12px;font-weight:600;color:var(--muted)}
 .fl-tab.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .fl-tab.on span{color:#fff;opacity:.85}
+.fl-guess{margin-left:8px;font:inherit;font-size:12.5px;padding:3px 9px;border-radius:7px;border:1px solid var(--cardbd);background:var(--card);color:var(--muted);cursor:pointer}
