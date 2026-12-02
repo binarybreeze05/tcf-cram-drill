@@ -153,6 +153,13 @@
   var R = null;        // running step: {step, st, seq}
   var timer = { raf: 0, start: 0, dur: 0, paused: false, left: 0 };
   var shownAt = 0, answered = false, autoNext = 0;
+  /* A tap meant for one card must not land on the next one: when a Learn card auto-advances just as you tap,
+     the tap used to skip the new card unseen (it then showed up in Check as "never seen"). Taps and keys are
+     ignored for GUARD ms after a card appears, and for CONT ms after you answer a Check. */
+  var GUARD = 450, CONT = 350, cardAt = 0, answeredAt = 0;
+  function tooSoon() { return performance.now() - cardAt < GUARD; }
+  function userNext() { if (!tooSoon()) learnNext(); }
+  function cont() { if (performance.now() - answeredAt >= CONT) { clearTimeout(autoNext); advance(); } }
 
   function showRunChrome(on) {
     $('runbar').hidden = !on; $('runstatus').hidden = !on;
@@ -302,7 +309,7 @@
     stopTimer(); clearTimeout(autoNext); answered = false;
     var seg = curSeg(), x = BY[R.st.queue[R.st.pos]];
     updateStatus();
-    shownAt = performance.now();
+    shownAt = cardAt = performance.now();
     if (seg.t === 'L') renderLearn(x); else renderCheck(x);
     $('stage').scrollTop = 0;
   }
@@ -316,7 +323,7 @@
       (SET.en && x.e[x.c] ? '<div class="fl-en">' + esc(x.e[x.c]) + '</div>' : '') +
       (x.tr ? '<div class="fl-among"><b>Not:</b> ' + others.map(function (o) { return '<s>' + esc(o) + '</s>'; }).join(' · ') + '</div>' : '') +
       '</div>';
-    $('card').addEventListener('click', learnNext);
+    $('card').addEventListener('click', userNext);
     $('learn-actions').hidden = false; $('timerbar').hidden = false;
     $('hint').hidden = false; $('hint').innerHTML = 'Tap card or <b>→</b> next · <b>Space</b> pause · <b>F</b>/<b>S</b> faster/slower · now ' + learnDur(x).toFixed(1) + ' s a card';
     $('back').disabled = R.st.pos === 0;
@@ -370,8 +377,9 @@
     $('hint').hidden = false; $('hint').innerHTML = 'Tap an option or press <b>1–4</b> · go with what feels seen';
   }
   function pick(i) {
-    if (answered) { clearTimeout(autoNext); advance(); return; }
-    answered = true;
+    if (answered) { cont(); return; }
+    if (tooSoon()) return;
+    answered = true; answeredAt = performance.now();
     var x = BY[R.st.queue[R.st.pos]], ok = i === x.c;
     var dt = (performance.now() - shownAt) / 1000;
     PACE.c = ema(PACE.c, Math.min(Math.max(dt, 0.6), 15)); LS.set('pace', PACE);
@@ -397,20 +405,19 @@
       MISSES[x.id] = (MISSES[x.id] || 0) + 1; saveMisses();
       save(); updateStatus();
       $('fb').textContent = 'Comes back in the next check. Tap anywhere or press Enter.';
-      autoNext = setTimeout(advance, 3500);
     }
   }
 
   /* ---- controls ---- */
   $('home-btn').addEventListener('click', function () { save(); renderHome(); });
   $('t-en').addEventListener('click', function () { SET.en = !SET.en; LS.set('set', SET); if (R) render(); });
-  $('next').addEventListener('click', learnNext);
+  $('next').addEventListener('click', userNext);
   $('back').addEventListener('click', function () { if (R && R.st.pos > 0) { R.st.pos--; save(); render(); } });
   $('pause').addEventListener('click', togglePause);
   $('faster').addEventListener('click', function () { setSpeed(0.85); });
   $('slower').addEventListener('click', function () { setSpeed(1 / 0.85); });
   $('stage').addEventListener('click', function (e) {
-    if (R && answered && !e.target.closest('.fl-opt')) { clearTimeout(autoNext); advance(); }
+    if (R && answered && !e.target.closest('.fl-opt')) cont();
   });
   document.addEventListener('keydown', function (e) {
     if (!R || e.metaKey || e.ctrlKey || e.altKey) return;
@@ -418,7 +425,7 @@
     var k = e.key;
     if (k === 'Escape') { save(); renderHome(); return; }
     if (seg.t === 'L') {
-      if (k === 'ArrowRight' || k === 'Enter') { e.preventDefault(); learnNext(); }
+      if (k === 'ArrowRight' || k === 'Enter') { e.preventDefault(); userNext(); }
       else if (k === 'ArrowLeft') { if (R.st.pos > 0) { R.st.pos--; save(); render(); } }
       else if (k === ' ') { e.preventDefault(); togglePause(); }
       else if (k === 'f' || k === 'F') setSpeed(0.85);
@@ -426,7 +433,7 @@
     } else {
       var idx = '1234'.indexOf(k); if (idx < 0) idx = 'abcd'.indexOf(k.toLowerCase());
       if (idx >= 0 && !answered) { e.preventDefault(); pick(idx); }
-      else if (answered && (k === 'Enter' || k === ' ' || k === 'ArrowRight')) { e.preventDefault(); clearTimeout(autoNext); advance(); }
+      else if (answered && (k === 'Enter' || k === ' ' || k === 'ArrowRight')) { e.preventDefault(); cont(); }
     }
   });
   document.addEventListener('visibilitychange', function () {
