@@ -46,10 +46,10 @@
   var STEPS = [
     { id: 'c', when: 'Now 1', title: 'C2 + C1', sub: 'learn + check', mode: 'lc', pick: lv('C2', 'C1') },
     { id: 'b2lc', when: 'Now 2', title: 'B2', sub: 'learn + check', mode: 'lc', pick: lv('B2') },
-    { id: 'eve', when: 'Evening', title: 'C2 + C1 + B2', sub: 'check only', mode: 'c', pick: lv('C2', 'C1', 'B2'), after: 'b2lc', gapH: 5 },
-    { id: 'miss', when: 'Morning 1', title: 'Your misses', sub: 'learn + check', mode: 'lc', dynamic: true },
-    { id: 'mc', when: 'Morning 2', title: 'C2 + C1', sub: 'check only · if time', mode: 'c', pick: lv('C2', 'C1') },
-    { id: 'b1', when: 'Extra', title: 'B1', sub: 'learn + check', mode: 'lc', pick: lv('B1') },
+    { id: 'eve', when: 'Evening', title: 'C2 + C1 + B2', sub: 'check only', mode: 'c', pick: lv('C2', 'C1', 'B2'), after: 'b2lc', gapH: 2 },
+    { id: 'miss', when: 'Night', title: 'Your misses', sub: 'learn + check, before sleep · again in the morning', mode: 'lc', dynamic: true },
+    { id: 'mc', when: 'Morning', title: 'C2 + C1', sub: 'check only, then your misses again', mode: 'c', pick: lv('C2', 'C1') },
+    { id: 'b1', when: 'Extra', title: 'B1', sub: 'learn + check · only if you are ahead', mode: 'lc', pick: lv('B1') },
     { id: 'a', when: 'Extra', title: 'A2 + A1', sub: 'learn + check', mode: 'lc', pick: lv('A2', 'A1') }
   ];
   var STEP_BY = {}; STEPS.forEach(function (s) { STEP_BY[s.id] = s; });
@@ -105,7 +105,7 @@
 
   function renderHome() {
     stopTimer(); clearTimeout(autoNext); R = null; showRunChrome(false);
-    var slot = { Now: 0, Evening: 0, Morning: 0 };
+    var slot = { Now: 0, Evening: 0, Night: 0, Morning: 0 };
     var html = '<div class="fl-home">' +
       '<div class="fl-rule"><h2>How it works</h2><ol>' +
       '<li><b>Learn</b>: only the right answer flashes. Lock in the <mark>2-word phrase</mark>.</li>' +
@@ -120,6 +120,7 @@
       var r = remaining(step, st);
       var min = minutes(r);
       var sk = step.when.split(' ')[0]; if (sk in slot) slot[sk] += min;
+      var done = st && st.done;
       var timing = '';
       if (step.after && !done) {
         var fin = LS.get('fin-' + step.after, null);
@@ -127,7 +128,6 @@
         else timing = ' · about ' + step.gapH + ' h after Now 2';
       }
       var pct = r.allCards ? Math.round(100 * r.doneCards / r.allCards) : 0;
-      var done = st && st.done;
       var acc = st && st.n ? ' · check ' + Math.round(100 * st.ok / st.n) + '% right' : '';
       var go = !n ? '—' : done ? 'Done ✓' : st && (st.seg || st.pos) ? 'Resume · ~' + min + ' min' : 'Start · ~' + min + ' min';
       rows += '<button class="fl-step' + (done ? ' done' : '') + '" data-step="' + step.id + '"' + (n ? '' : ' disabled') + '>' +
@@ -137,7 +137,7 @@
         '<div class="fl-step-bar"><div style="width:' + pct + '%"></div></div></span>' +
         '<span class="fl-step-go">' + go + '</span></button>';
     });
-    html += '<div class="fl-total"><span>Now <b>~' + slot.Now + ' min</b> · evening <b>~' + slot.Evening + '</b> · morning <b>~' + slot.Morning + '</b>, at ' + (PACE.l ? 'your' : 'a default') + ' pace (' +
+    html += '<div class="fl-total"><span>Now <b>~' + slot.Now + ' min</b> · evening <b>~' + slot.Evening + '</b> · night <b>~' + slot.Night + '</b> · morning <b>~' + slot.Morning + '</b>, at ' + (PACE.l ? 'your' : 'a default') + ' pace (' +
       paceL().toFixed(1) + ' s learn, ' + paceC().toFixed(1) + ' s check)</span>' +
       '<button class="fl-reset" id="reset-all">Reset progress</button></div>' + rows +
       '<details class="fl-more"><summary>Why this order</summary>' +
@@ -146,7 +146,7 @@
       '<p>Phrase, not word: in 7 of 10 B2+ questions a wrong option contains a word that is a right answer somewhere else. ' +
       'The highlighted 2-word phrase picks the right option in 97 of 100.</p>' +
       '<p>⚠ cards: the phrase is one word or shows up in a wrong option elsewhere, so the wrong options are listed, struck out.</p>' +
-      '<p>Spacing: each question is checked about 2 minutes after you learn it, again about 5 hours later, then after sleep. Three spaced checks keep far more than one long sitting, and sleep before the last one helps it stick. Finish the morning by about 8:00.</p></details></div>';
+      '<p>Spacing: each question is checked about 2 minutes after you learn it, again 2 or more hours later, misses once more before sleep, then after sleep. Three spaced checks keep far more than one long sitting, and sleep before the last one helps it stick. Finish the morning by about 8:00.</p></details></div>';
     wrap.innerHTML = html;
     Array.prototype.forEach.call(wrap.querySelectorAll('.fl-step'), function (b) {
       b.addEventListener('click', function () { openStep(STEP_BY[b.getAttribute('data-step')]); });
