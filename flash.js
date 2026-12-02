@@ -81,10 +81,11 @@
   function missIds(s) { return Object.keys(MISSES).filter(function (id) { return BY[id] && BY[id].s === s; }).sort(function (a, b) { return ORDER[a] - ORDER[b]; }); }
   function allIds(step) { return F.filter(step.pick).map(function (x) { return x.id; }); }
   function newIds(step) { return allIds(step).filter(function (id) { return !LEARNED[id]; }); }
+  function learnedIds(step) { return allIds(step).filter(function (id) { return LEARNED[id]; }); }   // checks only ask what you learned
   function stepIds(step, st) {
     if (st && st.items) return st.items;
     if (step.dynamic) return missIds(step.s);
-    return step.mode === 'lc' ? newIds(step) : allIds(step);
+    return step.mode === 'lc' ? newIds(step) : learnedIds(step);
   }
   function segments(ids, mode) {
     var blocks = [], seq = [];
@@ -125,6 +126,7 @@
     var st = { seg: 0, queue: null, pos: 0, redo: [], ok: 0, n: 0, done: false };
     if (step.dynamic) st.items = missIds(step.s);
     else if (step.mode === 'lc') st.items = again ? allIds(step) : newIds(step);
+    else st.items = learnedIds(step);
     return st;
   }
   function loadState(step) { return LS.get('step-' + step.id, null); }
@@ -169,7 +171,7 @@
     var html = '<div class="fl-home">' + tabs +
       '<div class="fl-rule"><h2>How it works</h2><ol>' +
       '<li><b>Learn</b>: only the right answer flashes. Lock in the <mark>2-word phrase</mark>.</li>' +
-      '<li><b>Check</b>: pick it from the 4 options, fast. Each question comes back 2 min later, again this evening, and the hardest sections tomorrow morning.</li>' +
+      '<li><b>Check</b>: pick it from the 4 options, fast. A Check asks the block <i>before</i> the one you just learned (Check 1 comes after Learn 2): the short gap makes it stick. It all comes back this evening, and the hardest sections tomorrow morning.</li>' +
       '<li><b>Exam</b>: read the 4 options first. The one with your phrase → pick it. One familiar word is not enough. Nothing rings a bell → answer normally.</li>' +
       '</ol></div>';
     var rows = '';
@@ -191,9 +193,11 @@
       }
       var pct = done ? 100 : r.allCards ? Math.round(100 * r.doneCards / r.allCards) : 0;
       var acc = st && st.n ? ' · check ' + Math.round(100 * st.ok / st.n) + '% right' : '';
-      var count = step.dynamic ? n + ' questions' : (n < all && !(st && st.done) ? n + ' new of ' + all : all + ' questions');
-      var go = !all ? '—' : done ? 'Done ✓' : st && (st.seg || st.pos) ? 'Resume · ~' + min + ' min' : 'Start · ~' + min + ' min';
-      rows += '<button class="fl-step' + (done ? ' done' : '') + '" data-step="' + step.id + '"' + (all ? '' : ' disabled') + '>' +
+      var count = step.dynamic ? n + ' questions' : step.mode === 'c' ? (n < all ? n + ' you learned, of ' + all : all + ' questions') :
+        (n < all && !(st && st.done) ? n + ' new of ' + all : all + ' questions');
+      var canOpen = step.mode === 'lc' && !step.dynamic ? all > 0 : n > 0;
+      var go = !canOpen ? (step.mode === 'c' ? 'Learn first' : '—') : done ? 'Done ✓' : st && (st.seg || st.pos) ? 'Resume · ~' + min + ' min' : 'Start · ~' + min + ' min';
+      rows += '<button class="fl-step' + (done ? ' done' : '') + '" data-step="' + step.id + '"' + (canOpen ? '' : ' disabled') + '>' +
         '<span class="fl-step-when">' + esc(step.when) + '</span>' +
         '<span class="fl-step-main"><div class="fl-step-title">' + esc(step.title) + '</div>' +
         '<div class="fl-step-sub">' + esc(step.sub) + ' · ' + count + acc + esc(timing) + '</div>' +
@@ -283,7 +287,8 @@
     var seg = curSeg(), r = remaining(R.step, R.st);
     var segIdx = 0, segTot = 0;
     R.seq.forEach(function (s, i) { if (s.t === seg.t) { segTot++; if (i <= R.st.seg) segIdx++; } });
-    $('run-seg').textContent = seg.extra ? '· Check again (misses)' : (seg.t === 'L' ? '· Learn ' : '· Check ') + segIdx + '/' + segTot;
+    $('run-seg').textContent = seg.extra ? '· Check again (misses)' : (seg.t === 'L' ? '· Learn ' : '· Check ') + segIdx + '/' + segTot +
+      (seg.t === 'C' && R.step.mode === 'lc' ? ' · cards from Learn ' + segIdx : '');
     $('progress-fill').style.width = (r.allCards ? 100 * r.doneCards / r.allCards : 0) + '%';
     var acc = R.st.n ? ' · ' + Math.round(100 * R.st.ok / R.st.n) + '% right' : '';
     $('stat').textContent = '~' + minutes(r) + ' min left' + acc;
