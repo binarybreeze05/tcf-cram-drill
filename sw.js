@@ -1,10 +1,10 @@
 // Minimal service worker: installable PWA + offline app-shell.
 // Network-first for shell/data (stays fresh), cache fallback (offline). MP3s skip
 // the SW so the browser keeps native range-request streaming/seeking.
-const CACHE = 'tcf-cram-drill-v6';
+const CACHE = 'tcf-cram-drill-v7';
 const SHELL = ['./', './cram.html', './drill.html',
                './style.css?v=1', './cram.js?v=3', './drill.js?v=3', './data.js?v=4',
-               './flash.html', './flash.css?v=1', './flash.js?v=1', './flash-data.js?v=1',
+               './flash.html', './flash.css?v=1', './flash.js?v=2', './flash-data.js?v=1',
                './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png'];
 
 self.addEventListener('install', e => {
