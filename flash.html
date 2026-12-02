@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TCF · 🚀 Flash (answers only)</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="googlebot" content="noindex, nofollow">
+<script>/* apply saved theme before paint */
+  (function(){var t=localStorage.getItem('theme'); if(t) document.documentElement.setAttribute('data-theme', t);})();
+</script>
+<link rel="stylesheet" href="style.css?v=1">
+<link rel="stylesheet" href="flash.css?v=1">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1f232a">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="TCF Cram">
+</head>
+<body class="cram-body">
+<div id="flash">
+  <header class="cram-bar">
+    <div class="cram-bar-top">
+      <h1>TCF</h1>
+      <div class="modenav">
+        <a class="modetab active" href="flash.html">🚀 Flash</a>
+        <a class="modetab" href="cram.html">⚡ Cram</a>
+        <a class="modetab" href="drill.html">🎯 Drill</a>
+      </div>
+      <button id="theme-toggle" class="theme-toggle" title="Toggle dark mode" aria-label="Toggle dark mode">☾</button>
+    </div>
+    <div class="fl-runbar" id="runbar" hidden>
+      <button class="cram-reset" id="home-btn" title="Back to the plan (Esc)">‹ Plan</button>
+      <div class="fl-runinfo"><b id="run-title"></b> <span id="run-seg"></span></div>
+      <button class="chip toggle" id="t-en" title="Show the English line">EN</button>
+    </div>
+    <div class="cram-status" id="runstatus" hidden>
+      <div class="cram-progress"><div class="cram-progress-fill" id="progress-fill"></div></div>
+      <div class="cram-stat" id="stat"></div>
+    </div>
+    <div class="cram-timerbar" id="timerbar" hidden><div class="cram-timerbar-fill" id="timerfill"></div></div>
+  </header>
+
+  <main class="cram-stage" id="stage">
+    <div class="cram-card-wrap" id="card-wrap"></div>
+  </main>
+
+  <footer class="cram-actions" id="learn-actions" hidden>
+    <button class="cram-act back" id="back" title="Previous card (←)">‹</button>
+    <button class="cram-act back" id="slower" title="Slower (S)">🐢</button>
+    <button class="cram-act back" id="pause" title="Pause / play (Space)">⏸</button>
+    <button class="cram-act back" id="faster" title="Faster (F)">🐇</button>
+    <button class="cram-act primary" id="next" title="Next (→ or Enter)">Next ›</button>
+  </footer>
+  <div class="cram-hint" id="hint" hidden></div>
+</div>
+
+<script src="flash-data.js?v=1"></script>
+<script src="flash.js?v=1"></script>
+<script>
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('sw.js').catch(function () {});
+    });
+  }
+</script>
+</body>
+</html>

@@ -1,0 +1,348 @@
+(function () {
+  /* TCF · 🚀 Flash: answers-only recognition drill.
+     Learn = only the right answer flashes, its 2-word key phrase highlighted, auto-advance.
+     Check = the question as the exam shows it (4 options), pick fast; misses come back
+     in the next check and are saved for the morning.
+     Data: flash-data.js (window.FLASH), built by build/flash_build.py from data.js. */
+  var F = window.FLASH || [];
+  var BY = {}; F.forEach(function (x) { BY[x.id] = x; });
+  var ORDER = {}; F.forEach(function (x, i) { ORDER[x.id] = i; });
+
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  var LS = {
+    get: function (k, d) { try { var v = localStorage.getItem('flash-tcf-' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set: function (k, v) { try { localStorage.setItem('flash-tcf-' + k, JSON.stringify(v)); } catch (e) {} },
+    del: function (k) { try { localStorage.removeItem('flash-tcf-' + k); } catch (e) {} }
+  };
+
+  /* ---- theme ---- */
+  var root = document.documentElement, themeBtn = $('theme-toggle');
+  var mq = window.matchMedia('(prefers-color-scheme: dark)');
+  function effTheme() { return root.getAttribute('data-theme') || (mq.matches ? 'dark' : 'light'); }
+  function paintThemeIcon() { themeBtn.textContent = effTheme() === 'dark' ? '☀︎' : '☾'; }
+  themeBtn.addEventListener('click', function () {
+    var next = effTheme() === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next); try { localStorage.setItem('theme', next); } catch (e) {} paintThemeIcon();
+  });
+  mq.addEventListener('change', function () { paintThemeIcon(); });
+  paintThemeIcon();
+
+  /* ---- settings, pace, misses ---- */
+  var SET = LS.get('set', { en: true, speed: 1 });
+  var PACE = LS.get('pace', { l: null, c: null });
+  var MISSES = LS.get('misses', {});           // id -> times missed
+  function saveMisses() { LS.set('misses', MISSES); }
+  function words(s) { return (String(s || '').match(/[0-9A-Za-zÀ-ÖØ-öø-ÿœŒæÆ]+/g) || []).length; }
+  function learnDur(x) { return (0.7 + 0.12 * words(x.o[x.c]) + (x.st ? 0.04 * words(x.st) : 0)) * SET.speed; }
+  var HI = F.filter(function (x) { return x.lv === 'B2' || x.lv === 'C1' || x.lv === 'C2'; });
+  var AVG_LEARN = HI.length ? HI.reduce(function (a, x) { return a + learnDur(x) / SET.speed; }, 0) / HI.length : 1.8;
+  function paceL() { return PACE.l || AVG_LEARN * SET.speed; }
+  function paceC() { return PACE.c || 3.2; }
+  function ema(old, v) { return old == null ? v : old * 0.85 + v * 0.15; }
+
+  /* ---- plan ---- */
+  function lv() { var a = arguments; return function (x) { for (var i = 0; i < a.length; i++) if (x.lv === a[i]) return true; return false; }; }
+  var STEPS = [
+    { id: 'c', when: 'Tonight 1', title: 'C2 + C1', sub: 'learn + check', mode: 'lc', pick: lv('C2', 'C1') },
+    { id: 'b2', when: 'Tonight 2', title: 'B2', sub: 'learn', mode: 'l', pick: lv('B2') },
+    { id: 'miss', when: 'Morning 1', title: 'Your misses', sub: 'learn + check', mode: 'lc', dynamic: true },
+    { id: 'b2c', when: 'Morning 2', title: 'B2', sub: 'check', mode: 'c', pick: lv('B2') },
+    { id: 'b1', when: 'Extra', title: 'B1', sub: 'learn + check', mode: 'lc', pick: lv('B1') },
+    { id: 'a', when: 'Extra', title: 'A2 + A1', sub: 'learn + check', mode: 'lc', pick: lv('A2', 'A1') }
+  ];
+  var STEP_BY = {}; STEPS.forEach(function (s) { STEP_BY[s.id] = s; });
+  var BLOCK = 20;
+
+  function missIds() { return Object.keys(MISSES).filter(function (id) { return BY[id]; }).sort(function (a, b) { return ORDER[a] - ORDER[b]; }); }
+  function stepIds(step, st) { return step.dynamic ? ((st && st.items) || missIds()) : F.filter(step.pick).map(function (x) { return x.id; }); }
+  function segments(ids, mode) {
+    var blocks = [], seq = [];
+    for (var i = 0; i < ids.length; i += BLOCK) blocks.push(ids.slice(i, i + BLOCK));
+    blocks.forEach(function (b, i) {
+      if (mode !== 'c') seq.push({ t: 'L', ids: b });
+      if (mode === 'c') seq.push({ t: 'C', ids: b });
+      if (mode === 'lc' && i > 0) seq.push({ t: 'C', ids: blocks[i - 1] });   // check the block before: ~1-2 min later
+    });
+    if (mode === 'lc' && blocks.length) seq.push({ t: 'C', ids: blocks[blocks.length - 1] });
+    return seq;
+  }
+  function freshState(step) {
+    var st = { seg: 0, queue: null, pos: 0, redo: [], ok: 0, n: 0, done: false };
+    if (step.dynamic) st.items = missIds();
+    return st;
+  }
+  function loadState(step) { return LS.get('step-' + step.id, null); }
+
+  /* remaining cards / minutes for a step */
+  function remaining(step, st) {
+    st = st || freshState(step);
+    if (st.done) return { l: 0, c: 0, total: 0, doneCards: 1, allCards: 1 };
+    var seq = segments(stepIds(step, st), step.mode), l = 0, c = 0, all = 0;
+    seq.forEach(function (s, i) {
+      all += s.ids.length;
+      if (i < st.seg) return;
+      var left = s.ids.length;
+      if (i === st.seg && st.queue) left = Math.max(0, st.queue.length - st.pos);
+      if (s.t === 'L') l += left; else c += left;
+    });
+    c += (st.redo || []).length;
+    return { l: l, c: c, total: l + c, doneCards: Math.max(0, all - l - c + (st.redo || []).length), allCards: all };
+  }
+  function minutes(r) { return Math.round((r.l * paceL() + r.c * paceC()) / 60); }
+
+  /* ---- views ---- */
+  var wrap = $('card-wrap');
+  var R = null;        // running step: {step, st, seq}
+  var timer = { raf: 0, start: 0, dur: 0, paused: false, left: 0 };
+  var shownAt = 0, answered = false, autoNext = 0;
+
+  function showRunChrome(on) {
+    $('runbar').hidden = !on; $('runstatus').hidden = !on;
+    $('timerbar').hidden = true; $('learn-actions').hidden = true; $('hint').hidden = true;
+  }
+
+  function renderHome() {
+    stopTimer(); clearTimeout(autoNext); R = null; showRunChrome(false);
+    var tonight = 0;
+    var html = '<div class="fl-home">' +
+      '<div class="fl-rule"><h2>How it works</h2><ol>' +
+      '<li><b>Learn</b>: only the right answer flashes. Lock in the <mark>2-word phrase</mark>.</li>' +
+      '<li><b>Check</b>: pick it from the 4 options, fast. Misses come back 2 min later, and again in the morning.</li>' +
+      '<li><b>Exam</b>: read the 4 options first. The one with your phrase → pick it. One familiar word is not enough. Nothing rings a bell → answer normally.</li>' +
+      '</ol></div>';
+    var rows = '';
+    STEPS.forEach(function (step) {
+      var st = loadState(step);
+      var ids = stepIds(step, st);
+      var n = ids.length;
+      var r = remaining(step, st);
+      var min = minutes(r);
+      if (step.when.indexOf('Tonight') === 0) tonight += min;
+      var pct = r.allCards ? Math.round(100 * r.doneCards / r.allCards) : 0;
+      var done = st && st.done;
+      var acc = st && st.n ? ' · check ' + Math.round(100 * st.ok / st.n) + '% right' : '';
+      var go = !n ? '—' : done ? 'Done ✓' : st && (st.seg || st.pos) ? 'Resume · ~' + min + ' min' : 'Start · ~' + min + ' min';
+      rows += '<button class="fl-step' + (done ? ' done' : '') + '" data-step="' + step.id + '"' + (n ? '' : ' disabled') + '>' +
+        '<span class="fl-step-when">' + esc(step.when) + '</span>' +
+        '<span class="fl-step-main"><div class="fl-step-title">' + esc(step.title) + '</div>' +
+        '<div class="fl-step-sub">' + esc(step.sub) + ' · ' + n + ' questions' + acc + '</div>' +
+        '<div class="fl-step-bar"><div style="width:' + pct + '%"></div></div></span>' +
+        '<span class="fl-step-go">' + go + '</span></button>';
+    });
+    html += '<div class="fl-total"><span>Tonight: <b>~' + tonight + ' min</b> at ' + (PACE.l ? 'your' : 'a default') + ' pace (' +
+      paceL().toFixed(1) + ' s learn, ' + paceC().toFixed(1) + ' s check)</span>' +
+      '<button class="fl-reset" id="reset-all">Reset progress</button></div>' + rows +
+      '<details class="fl-more"><summary>Why this order</summary>' +
+      '<p>B2, C1 and C2 are 498 of the 699 points. One C2 question is worth 11 A1 questions, so the hardest go first.</p>' +
+      '<p>Only right answers are shown. Wrong options you have seen start to feel familiar too.</p>' +
+      '<p>Phrase, not word: in 7 of 10 B2+ questions a wrong option contains a word that is a right answer somewhere else. ' +
+      'The highlighted 2-word phrase picks the right option in 97 of 100.</p>' +
+      '<p>⚠ cards: the phrase is one word or shows up in a wrong option elsewhere, so the wrong options are listed, struck out.</p>' +
+      '<p>Sleep between tonight and the morning check keeps more of it.</p></details></div>';
+    wrap.innerHTML = html;
+    Array.prototype.forEach.call(wrap.querySelectorAll('.fl-step'), function (b) {
+      b.addEventListener('click', function () { openStep(STEP_BY[b.getAttribute('data-step')]); });
+    });
+    $('reset-all').addEventListener('click', function () {
+      if (!confirm('Reset all progress and misses?')) return;
+      STEPS.forEach(function (s) { LS.del('step-' + s.id); });
+      MISSES = {}; saveMisses(); renderHome();
+    });
+    $('stage').scrollTop = 0;
+  }
+
+  function openStep(step) {
+    var st = loadState(step);
+    if (!st || st.done) st = freshState(step);
+    var ids = stepIds(step, st);
+    if (!ids.length) return;
+    R = { step: step, st: st, seq: segments(ids, step.mode) };
+    showRunChrome(true);
+    $('run-title').textContent = step.when + ' · ' + step.title;
+    startSeg();
+  }
+  function save() { if (R) LS.set('step-' + R.step.id, R.st); }
+
+  function seededShuffle(a, seed) {
+    a = a.slice(); var s = seed >>> 0 || 1;
+    for (var i = a.length - 1; i > 0; i--) { s = (s * 1664525 + 1013904223) >>> 0; var j = s % (i + 1); var t = a[i]; a[i] = a[j]; a[j] = t; }
+    return a;
+  }
+  function curSeg() {
+    var s = R.seq[R.st.seg];
+    if (s) return s;
+    if ((R.st.queue && R.st.pos < R.st.queue.length) || R.st.redo.length) return { t: 'C', ids: [], extra: true };
+    return null;
+  }
+  function startSeg() {
+    var seg = curSeg();
+    if (!seg) { finish(); return; }
+    if (!R.st.queue) {
+      var q = seg.ids.slice();
+      if (seg.t === 'C') { q = seededShuffle(q, R.st.seg * 7919 + q.length).concat(R.st.redo); R.st.redo = []; }
+      R.st.queue = q; R.st.pos = 0; save();
+    }
+    if (!R.st.queue.length) { R.st.seg++; R.st.queue = null; save(); startSeg(); return; }
+    render();
+  }
+  function advance() {
+    R.st.pos++;
+    if (R.st.pos >= R.st.queue.length) { R.st.seg++; R.st.queue = null; }
+    save(); startSeg();
+  }
+  function finish() {
+    stopTimer(); R.st.done = true; save();
+    if (R.step.dynamic) LS.del('step-' + R.step.id);  // misses list changes: next run starts fresh
+    var acc = R.st.n ? Math.round(100 * R.st.ok / R.st.n) + '% right in checks. ' : '';
+    var nm = missIds().length;
+    showRunChrome(false);
+    wrap.innerHTML = '<div class="fl-done"><div class="fl-done-big">✓</div><b>' + esc(R.step.when + ' · ' + R.step.title) + ' done.</b><br>' +
+      acc + (nm ? nm + ' misses saved for the morning.' : '') +
+      '<br><button class="cram-act primary" id="done-home">Back to the plan</button></div>';
+    $('done-home').addEventListener('click', renderHome);
+  }
+
+  function updateStatus() {
+    var seg = curSeg(), r = remaining(R.step, R.st);
+    var segIdx = 0, segTot = 0;
+    R.seq.forEach(function (s, i) { if (s.t === seg.t) { segTot++; if (i <= R.st.seg) segIdx++; } });
+    $('run-seg').textContent = seg.extra ? '· Check again (misses)' : (seg.t === 'L' ? '· Learn ' : '· Check ') + segIdx + '/' + segTot;
+    $('progress-fill').style.width = (r.allCards ? 100 * r.doneCards / r.allCards : 0) + '%';
+    var acc = R.st.n ? ' · ' + Math.round(100 * R.st.ok / R.st.n) + '% right' : '';
+    $('stat').textContent = '~' + minutes(r) + ' min left' + acc;
+    $('t-en').classList.toggle('on', !!SET.en);
+  }
+
+  function hl(s, k) { return esc(s.slice(0, k[0])) + '<mark>' + esc(s.slice(k[0], k[1])) + '</mark>' + esc(s.slice(k[1])); }
+  function badge(x) { return '<div class="fl-meta"><span class="fl-lv ' + x.lv + '">' + x.lv + '</span><span>' + (x.s === 'L' ? '🎧 Listening' : '📖 Reading') + '</span>' + (x.tr ? '<span title="Phrase alone is not enough: wrong options listed">⚠</span>' : '') + '<span class="fl-paused" id="paused"></span></div>'; }
+
+  function render() {
+    stopTimer(); clearTimeout(autoNext); answered = false;
+    var seg = curSeg(), x = BY[R.st.queue[R.st.pos]];
+    updateStatus();
+    shownAt = performance.now();
+    if (seg.t === 'L') renderLearn(x); else renderCheck(x);
+    $('stage').scrollTop = 0;
+  }
+
+  /* ---- learn ---- */
+  function renderLearn(x) {
+    var others = x.o.filter(function (o, i) { return i !== x.c; });
+    wrap.innerHTML = '<div class="fl-card" id="card">' + badge(x) +
+      (x.st ? '<div class="fl-stem">' + esc(x.st) + '</div>' : '') +
+      '<div class="fl-ans">' + hl(x.o[x.c], x.k) + '</div>' +
+      (SET.en && x.e[x.c] ? '<div class="fl-en">' + esc(x.e[x.c]) + '</div>' : '') +
+      (x.tr ? '<div class="fl-among"><b>Not:</b> ' + others.map(function (o) { return '<s>' + esc(o) + '</s>'; }).join(' · ') + '</div>' : '') +
+      '</div>';
+    $('card').addEventListener('click', learnNext);
+    $('learn-actions').hidden = false; $('timerbar').hidden = false;
+    $('hint').hidden = false; $('hint').innerHTML = 'Tap card or <b>→</b> next · <b>Space</b> pause · <b>F</b>/<b>S</b> faster/slower · now ' + learnDur(x).toFixed(1) + ' s a card';
+    $('back').disabled = R.st.pos === 0;
+    startTimer(learnDur(x));
+  }
+  function learnNext() {
+    var dt = (performance.now() - shownAt) / 1000;
+    if (!timer.paused) { PACE.l = ema(PACE.l, Math.min(Math.max(dt, 0.4), 8)); LS.set('pace', PACE); }
+    advance();
+  }
+  function startTimer(sec) {
+    timer.dur = sec * 1000; timer.left = timer.dur; timer.start = performance.now();
+    if (timer.paused) { paintPause(); $('timerfill').style.width = '100%'; return; }
+    tick();
+  }
+  function tick() {
+    cancelAnimationFrame(timer.raf);
+    timer.raf = requestAnimationFrame(function step(now) {
+      var el = now - timer.start, frac = Math.min(1, el / timer.left);
+      $('timerfill').style.width = (100 * (1 - frac) * timer.left / timer.dur) + '%';
+      if (frac >= 1) { learnNext(); return; }
+      timer.raf = requestAnimationFrame(step);
+    });
+  }
+  function stopTimer() { cancelAnimationFrame(timer.raf); timer.raf = 0; }
+  function togglePause() {
+    if (!R || curSeg().t !== 'L') return;
+    if (timer.paused) { timer.paused = false; timer.start = performance.now(); shownAt = performance.now(); tick(); }
+    else { timer.paused = true; stopTimer(); timer.left = Math.max(0, timer.left - (performance.now() - timer.start)); }
+    paintPause();
+  }
+  function paintPause() { $('pause').textContent = timer.paused ? '▶' : '⏸'; var p = $('paused'); if (p) p.textContent = timer.paused ? 'PAUSED' : ''; }
+  function setSpeed(f) {
+    SET.speed = Math.min(3, Math.max(0.4, SET.speed * f)); LS.set('set', SET);
+    PACE.l = null; LS.set('pace', PACE);     // re-measure at the new speed
+    if (R && curSeg().t === 'L') render();
+  }
+
+  /* ---- check ---- */
+  function renderCheck(x) {
+    $('learn-actions').hidden = true; $('timerbar').hidden = true;
+    wrap.innerHTML = '<div class="fl-card" style="cursor:default">' + badge(x) +
+      '<div class="fl-q">' + (x.st ? esc(x.st) : 'Which one did you learn?') + '</div>' +
+      '<ul class="fl-opts">' + x.o.map(function (o, i) {
+        return '<li><button class="fl-opt" data-i="' + i + '"><span class="fl-l">' + 'ABCD'[i] + '</span><span class="fl-ot">' + esc(o) + '</span></button></li>';
+      }).join('') + '</ul><div class="fl-feedback" id="fb"></div></div>';
+    Array.prototype.forEach.call(wrap.querySelectorAll('.fl-opt'), function (b) {
+      b.addEventListener('click', function () { pick(+b.getAttribute('data-i')); });
+    });
+    $('hint').hidden = false; $('hint').innerHTML = 'Tap an option or press <b>1–4</b> · go with what feels seen';
+  }
+  function pick(i) {
+    if (answered) { clearTimeout(autoNext); advance(); return; }
+    answered = true;
+    var x = BY[R.st.queue[R.st.pos]], ok = i === x.c;
+    var dt = (performance.now() - shownAt) / 1000;
+    PACE.c = ema(PACE.c, Math.min(Math.max(dt, 0.6), 15)); LS.set('pace', PACE);
+    R.st.n++;
+    var btns = wrap.querySelectorAll('.fl-opt');
+    btns[x.c].classList.add('correct');
+    btns[x.c].querySelector('.fl-ot').innerHTML = hl(x.o[x.c], x.k) + (SET.en && x.e[x.c] ? '<span class="fl-oe">' + esc(x.e[x.c]) + '</span>' : '');
+    if (ok) {
+      R.st.ok++;
+      if (R.step.dynamic && MISSES[x.id]) { delete MISSES[x.id]; saveMisses(); }
+      save(); updateStatus();
+      autoNext = setTimeout(advance, 380);
+    } else {
+      btns[i].classList.add('wrong');
+      if (R.st.redo.indexOf(x.id) < 0) R.st.redo.push(x.id);
+      MISSES[x.id] = (MISSES[x.id] || 0) + 1; saveMisses();
+      save(); updateStatus();
+      $('fb').textContent = 'Comes back in the next check. Tap anywhere or press Enter.';
+      autoNext = setTimeout(advance, 3500);
+    }
+  }
+
+  /* ---- controls ---- */
+  $('home-btn').addEventListener('click', function () { save(); renderHome(); });
+  $('t-en').addEventListener('click', function () { SET.en = !SET.en; LS.set('set', SET); if (R) render(); });
+  $('next').addEventListener('click', learnNext);
+  $('back').addEventListener('click', function () { if (R && R.st.pos > 0) { R.st.pos--; save(); render(); } });
+  $('pause').addEventListener('click', togglePause);
+  $('faster').addEventListener('click', function () { setSpeed(0.85); });
+  $('slower').addEventListener('click', function () { setSpeed(1 / 0.85); });
+  $('stage').addEventListener('click', function (e) {
+    if (R && answered && !e.target.closest('.fl-opt')) { clearTimeout(autoNext); advance(); }
+  });
+  document.addEventListener('keydown', function (e) {
+    if (!R || e.metaKey || e.ctrlKey || e.altKey) return;
+    var seg = curSeg(); if (!seg) return;
+    var k = e.key;
+    if (k === 'Escape') { save(); renderHome(); return; }
+    if (seg.t === 'L') {
+      if (k === 'ArrowRight' || k === 'Enter') { e.preventDefault(); learnNext(); }
+      else if (k === 'ArrowLeft') { if (R.st.pos > 0) { R.st.pos--; save(); render(); } }
+      else if (k === ' ') { e.preventDefault(); togglePause(); }
+      else if (k === 'f' || k === 'F') setSpeed(0.85);
+      else if (k === 's' || k === 'S') setSpeed(1 / 0.85);
+    } else {
+      var idx = '1234'.indexOf(k); if (idx < 0) idx = 'abcd'.indexOf(k.toLowerCase());
+      if (idx >= 0 && !answered) { e.preventDefault(); pick(idx); }
+      else if (answered && (k === 'Enter' || k === ' ' || k === 'ArrowRight')) { e.preventDefault(); clearTimeout(autoNext); advance(); }
+    }
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden && R && curSeg() && curSeg().t === 'L' && !timer.paused) togglePause();
+  });
+
+  renderHome();
+})();
