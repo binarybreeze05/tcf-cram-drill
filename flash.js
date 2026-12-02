@@ -41,22 +41,51 @@
   function paceC() { return PACE.c || 3.2; }
   function ema(old, v) { return old == null ? v : old * 0.85 + v * 0.15; }
 
-  /* ---- plan ---- */
-  function lv() { var a = arguments; return function (x) { for (var i = 0; i < a.length; i++) if (x.lv === a[i]) return true; return false; }; }
+  /* ---- plan: listening and reading apart, one step per exam section, hardest first ---- */
+  var LVS = ['C2', 'C1', 'B2', 'B1', 'A2', 'A1'];
+  var SNAME = { L: 'Listening', R: 'Reading' }, SICON = { L: '🎧', R: '📖' };
+  var RANGE = {};   // 'L5' -> [first, last] question number of that section in the exam
+  F.forEach(function (x) {
+    if (x.g) return;
+    var r = RANGE[x.s + x.sec] || (RANGE[x.s + x.sec] = [x.n, x.n]);
+    if (x.n < r[0]) r[0] = x.n;
+    if (x.n > r[1]) r[1] = x.n;
+  });
+  function mk(id, s, when, secs, mode, more) { var o = { id: id, s: s, when: when, secs: secs, mode: mode }; for (var k in more || {}) o[k] = more[k]; return o; }
   var STEPS = [
-    { id: 'c', when: 'Now 1', title: 'C2 + C1', sub: 'learn + check', mode: 'lc', pick: lv('C2', 'C1') },
-    { id: 'b2lc', when: 'Now 2', title: 'B2', sub: 'learn + check', mode: 'lc', pick: lv('B2') },
-    { id: 'eve', when: 'Evening', title: 'C2 + C1 + B2', sub: 'check only', mode: 'c', pick: lv('C2', 'C1', 'B2'), after: 'b2lc', gapH: 2 },
-    { id: 'miss', when: 'Night', title: 'Your misses', sub: 'learn + check, before sleep · again in the morning', mode: 'lc', dynamic: true },
-    { id: 'mc', when: 'Morning', title: 'C2 + C1', sub: 'check only, then your misses again', mode: 'c', pick: lv('C2', 'C1') },
-    { id: 'b1', when: 'Extra', title: 'B1', sub: 'learn + check · only if you are ahead', mode: 'lc', pick: lv('B1') },
-    { id: 'a', when: 'Extra', title: 'A2 + A1', sub: 'learn + check', mode: 'lc', pick: lv('A2', 'A1') }
+    mk('L5', 'L', 'Now', [5], 'lc'), mk('L4', 'L', 'Now', [4], 'lc'), mk('L3', 'L', 'Now', [3], 'lc'), mk('L2', 'L', 'Now', [2], 'lc'),
+    mk('Leve', 'L', 'Evening', [2, 3, 4, 5], 'c', { gapH: 2 }),
+    mk('Lmiss', 'L', 'Night', null, 'lc', { dynamic: true }),
+    mk('Lmorn', 'L', 'Morning', [4, 5], 'c'),
+    mk('L1', 'L', 'Extra', [1], 'lc'),
+    mk('R4', 'R', 'Now', [4], 'lc'), mk('R3', 'R', 'Now', [3], 'lc'),
+    mk('Reve', 'R', 'Evening', [3, 4], 'c', { gapH: 2 }),
+    mk('Rmiss', 'R', 'Night', null, 'lc', { dynamic: true }),
+    mk('Rmorn', 'R', 'Morning', [4], 'c'),
+    mk('R2', 'R', 'Extra', [2], 'lc'), mk('R1', 'R', 'Extra', [1], 'lc')
   ];
+  STEPS.forEach(function (st) {
+    if (st.dynamic) { st.title = 'Your misses'; st.sub = 'learn + check · before sleep, and again after the morning check'; return; }
+    var a = st.secs[0], b = st.secs[st.secs.length - 1], lo = Math.min(a, b), hi = Math.max(a, b);
+    var ra = RANGE[st.s + lo], rb = RANGE[st.s + hi];
+    st.title = (lo === hi ? 'Section ' + lo : 'Sections ' + lo + '–' + hi) + (ra && rb ? ' · Q' + ra[0] + '–' + rb[1] : '');
+    st.pick = function (x) { return x.s === st.s && st.secs.indexOf(x.sec) >= 0; };
+    var cnt = {}, n = 0;
+    F.forEach(function (x) { if (st.pick(x)) { cnt[x.lv] = (cnt[x.lv] || 0) + 1; n++; } });
+    st.sub = LVS.filter(function (l) { return cnt[l] >= 0.05 * n; }).join(' + ') + ' · ' + (st.mode === 'c' ? 'check only' : 'learn + check') +
+      (st.when === 'Morning' ? ', then your misses again' : '') + (st.when === 'Extra' ? ' · only if you are ahead' : '');
+  });
   var STEP_BY = {}; STEPS.forEach(function (s) { STEP_BY[s.id] = s; });
   var BLOCK = 20;
 
-  function missIds() { return Object.keys(MISSES).filter(function (id) { return BY[id]; }).sort(function (a, b) { return ORDER[a] - ORDER[b]; }); }
-  function stepIds(step, st) { return step.dynamic ? ((st && st.items) || missIds()) : F.filter(step.pick).map(function (x) { return x.id; }); }
+  function missIds(s) { return Object.keys(MISSES).filter(function (id) { return BY[id] && BY[id].s === s; }).sort(function (a, b) { return ORDER[a] - ORDER[b]; }); }
+  function allIds(step) { return F.filter(step.pick).map(function (x) { return x.id; }); }
+  function newIds(step) { return allIds(step).filter(function (id) { return !LEARNED[id]; }); }
+  function stepIds(step, st) {
+    if (st && st.items) return st.items;
+    if (step.dynamic) return missIds(step.s);
+    return step.mode === 'lc' ? newIds(step) : allIds(step);
+  }
   function segments(ids, mode) {
     var blocks = [], seq = [];
     for (var i = 0; i < ids.length; i += BLOCK) blocks.push(ids.slice(i, i + BLOCK));
@@ -68,9 +97,34 @@
     if (mode === 'lc' && blocks.length) seq.push({ t: 'C', ids: blocks[blocks.length - 1] });
     return seq;
   }
-  function freshState(step) {
+
+  /* learned = every answer already shown in a Learn block, kept across steps so nothing is learned twice */
+  var LEARNED = LS.get('learned', null);
+  if (!LEARNED) {   // first run of this version: carry over what the earlier level-based steps taught
+    LEARNED = {};
+    var lastOld = 0, any = { L: 0, R: 0 };
+    [['c', ['C2', 'C1']], ['b2lc', ['B2']], ['b1', ['B1']], ['a', ['A2', 'A1']]].forEach(function (o) {
+      var st = LS.get('step-' + o[0], null); if (!st) return;
+      var ids = F.filter(function (x) { return o[1].indexOf(x.lv) >= 0; }).map(function (x) { return x.id; });
+      segments(ids, 'lc').forEach(function (s, i) {
+        if (s.t !== 'L') return;
+        var got = (st.done || i < st.seg) ? s.ids : (i === st.seg && st.queue ? st.queue.slice(0, st.pos) : []);
+        got.forEach(function (id) { LEARNED[id] = 1; any[BY[id].s] = 1; });
+      });
+      lastOld = Math.max(lastOld, LS.get('fin-' + o[0], 0) || 0);
+    });
+    ['L', 'R'].forEach(function (s) { if (any[s] && !LS.get('last-' + s, 0)) LS.set('last-' + s, lastOld || Date.now()); });
+    LS.set('learned', LEARNED);
+  }
+  function markLearned(id) {
+    if (!id || !BY[id]) return;
+    LS.set('last-' + BY[id].s, Date.now());
+    if (!LEARNED[id]) { LEARNED[id] = 1; LS.set('learned', LEARNED); }
+  }
+  function freshState(step, again) {
     var st = { seg: 0, queue: null, pos: 0, redo: [], ok: 0, n: 0, done: false };
-    if (step.dynamic) st.items = missIds();
+    if (step.dynamic) st.items = missIds(step.s);
+    else if (step.mode === 'lc') st.items = again ? allIds(step) : newIds(step);
     return st;
   }
   function loadState(step) { return LS.get('step-' + step.id, null); }
@@ -103,57 +157,71 @@
     $('timerbar').hidden = true; $('learn-actions').hidden = true; $('hint').hidden = true;
   }
 
+  var SUBJ = LS.get('subj', 'L') === 'R' ? 'R' : 'L';
   function renderHome() {
     stopTimer(); clearTimeout(autoNext); R = null; showRunChrome(false);
     var slot = { Now: 0, Evening: 0, Night: 0, Morning: 0 };
-    var html = '<div class="fl-home">' +
+    var tabs = '<div class="fl-tabs">' + ['L', 'R'].map(function (s) {
+      var m = 0;
+      STEPS.forEach(function (st) { if (st.s === s && st.when === 'Now') m += minutes(remaining(st, loadState(st))); });
+      return '<button class="fl-tab' + (SUBJ === s ? ' on' : '') + '" data-subj="' + s + '">' + SICON[s] + ' ' + SNAME[s] + '<span>' + (m ? 'now ~' + m + ' min' : 'now ✓') + '</span></button>';
+    }).join('') + '</div>';
+    var html = '<div class="fl-home">' + tabs +
       '<div class="fl-rule"><h2>How it works</h2><ol>' +
       '<li><b>Learn</b>: only the right answer flashes. Lock in the <mark>2-word phrase</mark>.</li>' +
-      '<li><b>Check</b>: pick it from the 4 options, fast. Each question comes back 2 min later, again this evening, and the C2/C1 ones tomorrow morning.</li>' +
+      '<li><b>Check</b>: pick it from the 4 options, fast. Each question comes back 2 min later, again this evening, and the hardest sections tomorrow morning.</li>' +
       '<li><b>Exam</b>: read the 4 options first. The one with your phrase → pick it. One familiar word is not enough. Nothing rings a bell → answer normally.</li>' +
       '</ol></div>';
     var rows = '';
     STEPS.forEach(function (step) {
+      if (step.s !== SUBJ) return;
       var st = loadState(step);
-      var ids = stepIds(step, st);
-      var n = ids.length;
+      var ids = stepIds(step, st), n = ids.length;
+      var all = step.dynamic ? n : allIds(step).length;
       var r = remaining(step, st);
       var min = minutes(r);
-      var sk = step.when.split(' ')[0]; if (sk in slot) slot[sk] += min;
-      var done = st && st.done;
+      var learnedEarlier = !st && step.mode === 'lc' && !step.dynamic && !n && all;
+      var done = (st && st.done) || learnedEarlier;
+      if (!done && step.when in slot) slot[step.when] += min;
       var timing = '';
-      if (step.after && !done) {
-        var fin = LS.get('fin-' + step.after, null);
-        if (fin) { var at = new Date(fin + step.gapH * 3600e3); if (Date.now() < at.getTime()) timing = ' · best from ' + at.getHours() + ':' + ('0' + at.getMinutes()).slice(-2); }
-        else timing = ' · about ' + step.gapH + ' h after Now 2';
+      if (step.gapH && !done) {
+        var last = LS.get('last-' + step.s, 0);
+        if (last) { var at = new Date(last + step.gapH * 3600e3); if (Date.now() < at.getTime()) timing = ' · best from ' + at.getHours() + ':' + ('0' + at.getMinutes()).slice(-2); }
+        else timing = ' · about ' + step.gapH + ' h after the Now sections';
       }
-      var pct = r.allCards ? Math.round(100 * r.doneCards / r.allCards) : 0;
+      var pct = done ? 100 : r.allCards ? Math.round(100 * r.doneCards / r.allCards) : 0;
       var acc = st && st.n ? ' · check ' + Math.round(100 * st.ok / st.n) + '% right' : '';
-      var go = !n ? '—' : done ? 'Done ✓' : st && (st.seg || st.pos) ? 'Resume · ~' + min + ' min' : 'Start · ~' + min + ' min';
-      rows += '<button class="fl-step' + (done ? ' done' : '') + '" data-step="' + step.id + '"' + (n ? '' : ' disabled') + '>' +
+      var count = step.dynamic ? n + ' questions' : (n < all && !(st && st.done) ? n + ' new of ' + all : all + ' questions');
+      var go = !all ? '—' : done ? 'Done ✓' : st && (st.seg || st.pos) ? 'Resume · ~' + min + ' min' : 'Start · ~' + min + ' min';
+      rows += '<button class="fl-step' + (done ? ' done' : '') + '" data-step="' + step.id + '"' + (all ? '' : ' disabled') + '>' +
         '<span class="fl-step-when">' + esc(step.when) + '</span>' +
         '<span class="fl-step-main"><div class="fl-step-title">' + esc(step.title) + '</div>' +
-        '<div class="fl-step-sub">' + esc(step.sub) + ' · ' + n + ' questions' + acc + esc(timing) + '</div>' +
+        '<div class="fl-step-sub">' + esc(step.sub) + ' · ' + count + acc + esc(timing) + '</div>' +
         '<div class="fl-step-bar"><div style="width:' + pct + '%"></div></div></span>' +
         '<span class="fl-step-go">' + go + '</span></button>';
     });
-    html += '<div class="fl-total"><span>Now <b>~' + slot.Now + ' min</b> · evening <b>~' + slot.Evening + '</b> · night <b>~' + slot.Night + '</b> · morning <b>~' + slot.Morning + '</b>, at ' + (PACE.l ? 'your' : 'a default') + ' pace (' +
+    html += '<div class="fl-total"><span>' + SNAME[SUBJ] + ': now <b>~' + slot.Now + ' min</b> · evening <b>~' + slot.Evening + '</b> · night <b>~' + slot.Night + '</b> · morning <b>~' + slot.Morning + '</b>, at ' + (PACE.l ? 'your' : 'a default') + ' pace (' +
       paceL().toFixed(1) + ' s learn, ' + paceC().toFixed(1) + ' s check)</span>' +
       '<button class="fl-reset" id="reset-all">Reset progress</button></div>' + rows +
       '<details class="fl-more"><summary>Why this order</summary>' +
-      '<p>B2, C1 and C2 are 498 of the 699 points. One C2 question is worth 11 A1 questions, so the hardest go first.</p>' +
+      '<p>One step per exam section, hardest section first. B2, C1 and C2 are 498 of the 699 points, and one C2 question is worth 11 A1 questions.</p>' +
+      '<p>An answer you already learned in another step is skipped, so nothing is learned twice.</p>' +
       '<p>Only right answers are shown. Wrong options you have seen start to feel familiar too.</p>' +
       '<p>Phrase, not word: in 7 of 10 B2+ questions a wrong option contains a word that is a right answer somewhere else. ' +
       'The highlighted 2-word phrase picks the right option in 97 of 100.</p>' +
       '<p>⚠ cards: the phrase is one word or shows up in a wrong option elsewhere, so the wrong options are listed, struck out.</p>' +
-      '<p>Spacing: each question is checked about 2 minutes after you learn it, again 2 or more hours later, misses once more before sleep, then after sleep. Three spaced checks keep far more than one long sitting, and sleep before the last one helps it stick. Finish the morning by about 8:00.</p></details></div>';
+      '<p>Spacing: each question is checked about 2 minutes after you learn it, again 2 or more hours later, misses once more before sleep, then after sleep. Finish the morning by about 8:00.</p></details></div>';
     wrap.innerHTML = html;
+    Array.prototype.forEach.call(wrap.querySelectorAll('.fl-tab'), function (b) {
+      b.addEventListener('click', function () { SUBJ = b.getAttribute('data-subj'); LS.set('subj', SUBJ); renderHome(); });
+    });
     Array.prototype.forEach.call(wrap.querySelectorAll('.fl-step'), function (b) {
       b.addEventListener('click', function () { openStep(STEP_BY[b.getAttribute('data-step')]); });
     });
     $('reset-all').addEventListener('click', function () {
-      if (!confirm('Reset all progress and misses?')) return;
-      STEPS.forEach(function (s) { LS.del('step-' + s.id); });
+      if (!confirm('Reset all progress and misses, listening and reading?')) return;
+      STEPS.concat(['c', 'b2lc', 'eve', 'miss', 'mc', 'b1', 'a'].map(function (id) { return { id: id }; })).forEach(function (s) { LS.del('step-' + s.id); LS.del('fin-' + s.id); });
+      LEARNED = {}; LS.set('learned', LEARNED); LS.del('last-L'); LS.del('last-R');
       MISSES = {}; saveMisses(); renderHome();
     });
     $('stage').scrollTop = 0;
@@ -161,12 +229,13 @@
 
   function openStep(step) {
     var st = loadState(step);
-    if (!st || st.done) st = freshState(step);
+    if (!st || st.done) st = freshState(step, st && st.done);
+    if (!stepIds(step, st).length && step.mode === 'lc' && !step.dynamic) st = freshState(step, true);   // all learned earlier: go again
     var ids = stepIds(step, st);
     if (!ids.length) return;
     R = { step: step, st: st, seq: segments(ids, step.mode) };
     showRunChrome(true);
-    $('run-title').textContent = step.when + ' · ' + step.title;
+    $('run-title').textContent = SICON[step.s] + ' ' + step.when + ' · ' + step.title;
     startSeg();
   }
   function save() { if (R) LS.set('step-' + R.step.id, R.st); }
@@ -202,9 +271,9 @@
     stopTimer(); R.st.done = true; save(); LS.set('fin-' + R.step.id, Date.now());
     if (R.step.dynamic) LS.del('step-' + R.step.id);  // misses list changes: next run starts fresh
     var acc = R.st.n ? Math.round(100 * R.st.ok / R.st.n) + '% right in checks. ' : '';
-    var nm = missIds().length;
+    var nm = missIds(R.step.s).length;
     showRunChrome(false);
-    wrap.innerHTML = '<div class="fl-done"><div class="fl-done-big">✓</div><b>' + esc(R.step.when + ' · ' + R.step.title) + ' done.</b><br>' +
+    wrap.innerHTML = '<div class="fl-done"><div class="fl-done-big">✓</div><b>' + esc(SNAME[R.step.s] + ' · ' + R.step.when + ' · ' + R.step.title) + ' done.</b><br>' +
       acc + (nm ? nm + ' misses saved for the morning.' : '') +
       '<br><button class="cram-act primary" id="done-home">Back to the plan</button></div>';
     $('done-home').addEventListener('click', renderHome);
@@ -222,7 +291,7 @@
   }
 
   function hl(s, k) { return esc(s.slice(0, k[0])) + '<mark>' + esc(s.slice(k[0], k[1])) + '</mark>' + esc(s.slice(k[1])); }
-  function badge(x) { return '<div class="fl-meta"><span class="fl-lv ' + x.lv + '">' + x.lv + '</span><span>' + (x.s === 'L' ? '🎧 Listening' : '📖 Reading') + '</span>' + (x.tr ? '<span title="Phrase alone is not enough: wrong options listed">⚠</span>' : '') + '<span class="fl-paused" id="paused"></span></div>'; }
+  function badge(x) { return '<div class="fl-meta"><span class="fl-lv ' + x.lv + '">' + x.lv + '</span><span>' + (x.s === 'L' ? '🎧 Listening' : '📖 Reading') + ' · Section ' + x.sec + '</span>' + (x.tr ? '<span title="Phrase alone is not enough: wrong options listed">⚠</span>' : '') + '<span class="fl-paused" id="paused"></span></div>'; }
 
   function render() {
     stopTimer(); clearTimeout(autoNext); answered = false;
@@ -249,6 +318,7 @@
     startTimer(learnDur(x));
   }
   function learnNext() {
+    markLearned(R.st.queue[R.st.pos]);
     var dt = (performance.now() - shownAt) / 1000;
     if (!timer.paused) { PACE.l = ema(PACE.l, Math.min(Math.max(dt, 0.4), 8)); LS.set('pace', PACE); }
     advance();

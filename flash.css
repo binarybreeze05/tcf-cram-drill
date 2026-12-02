@@ -73,3 +73,8 @@
   .fl-step-when{min-width:66px}
   .cram-actions .cram-act{padding:15px 13px}
 }
+.fl-tabs{display:flex;gap:8px;margin:4px 0 12px}
+.fl-tab{flex:1;display:flex;flex-direction:column;align-items:center;gap:1px;padding:10px 8px;border-radius:12px;border:1px solid var(--cardbd);background:var(--card);color:var(--ink);font:inherit;font-size:16px;font-weight:700;cursor:pointer}
+.fl-tab span{font-size:12px;font-weight:600;color:var(--muted)}
+.fl-tab.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.fl-tab.on span{color:#fff;opacity:.85}
