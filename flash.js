@@ -53,7 +53,9 @@
   });
   function mk(id, s, when, secs, mode, more) { var o = { id: id, s: s, when: when, secs: secs, mode: mode }; for (var k in more || {}) o[k] = more[k]; return o; }
   var STEPS = [
-    mk('L5', 'L', 'Now', [5], 'lc'), mk('L4', 'L', 'Now', [4], 'lc'), mk('L3', 'L', 'Now', [3], 'lc'), mk('L2', 'L', 'Now', [2], 'lc'),
+    mk('L5', 'L', 'Now', [5], 'lc'),
+    mk('L5t', 'L', 'Test', [5], 'c', { shuffle: true }),   // Section 5 again, check only: questions and options in random order
+    mk('L4', 'L', 'Now', [4], 'lc'), mk('L3', 'L', 'Now', [3], 'lc'), mk('L2', 'L', 'Now', [2], 'lc'),
     mk('Leve', 'L', 'Evening', [2, 3, 4, 5], 'c', { gapH: 2 }),
     mk('Lmiss', 'L', 'Night', null, 'lc', { dynamic: true }),
     mk('Lmorn', 'L', 'Morning', [4, 5], 'c'),
@@ -73,7 +75,8 @@
     var cnt = {}, n = 0;
     F.forEach(function (x) { if (st.pick(x)) { cnt[x.lv] = (cnt[x.lv] || 0) + 1; n++; } });
     st.sub = LVS.filter(function (l) { return cnt[l] >= 0.05 * n; }).join(' + ') + ' · ' + (st.mode === 'c' ? 'check only' : 'learn + check') +
-      (st.when === 'Morning' ? ', then your misses again' : '') + (st.when === 'Extra' ? ' · only if you are ahead' : '');
+      (st.when === 'Morning' ? ', then your misses again' : '') + (st.when === 'Extra' ? ' · only if you are ahead' : '') +
+      (st.shuffle ? ' · questions and options shuffled, new order each time' : '');
   });
   var STEP_BY = {}; STEPS.forEach(function (s) { STEP_BY[s.id] = s; });
   var BLOCK = 20;
@@ -155,6 +158,7 @@
     if (step.dynamic) st.items = missIds(step.s);
     else if (step.mode === 'lc') st.items = again ? allIds(step) : newIds(step);
     else st.items = learnedIds(step);
+    if (step.shuffle) st.items = seededShuffle(st.items, (Math.random() * 4294967296) >>> 0);
     return st;
   }
   function loadState(step) {
@@ -395,12 +399,20 @@
   }
 
   /* ---- check ---- */
+  /* display order of the 4 options: as in the exam, or shuffled for a 'shuffle' step (kept while the card is up) */
+  function optOrder(x) {
+    if (!R.step.shuffle) return [0, 1, 2, 3];
+    var k = R.st.seg + ':' + R.st.pos + ':' + x.id;
+    if (!R.perm || R.perm.k !== k) R.perm = { k: k, o: seededShuffle([0, 1, 2, 3], (Math.random() * 4294967296) >>> 0) };
+    return R.perm.o;
+  }
   function renderCheck(x) {
     $('learn-actions').hidden = true; $('timerbar').hidden = true;
+    var ord = R.ord = optOrder(x);
     wrap.innerHTML = '<div class="fl-card" style="cursor:default">' + badge(x) +
       '<div class="fl-q">' + (x.st ? esc(x.st) : 'Which one did you learn?') + '</div>' +
-      '<ul class="fl-opts">' + x.o.map(function (o, i) {
-        return '<li><button class="fl-opt" data-i="' + i + '"><span class="fl-l">' + 'ABCD'[i] + '</span><span class="fl-ot">' + esc(o) + '</span></button></li>';
+      '<ul class="fl-opts">' + ord.map(function (oi, i) {
+        return '<li><button class="fl-opt" data-i="' + i + '"><span class="fl-l">' + 'ABCD'[i] + '</span><span class="fl-ot">' + esc(x.o[oi]) + '</span></button></li>';
       }).join('') + '</ul><div class="fl-feedback" id="fb"></div></div>';
     Array.prototype.forEach.call(wrap.querySelectorAll('.fl-opt'), function (b) {
       b.addEventListener('click', function () { pick(+b.getAttribute('data-i')); });
@@ -411,13 +423,13 @@
     if (answered) { cont(); return; }
     if (tooSoon()) return;
     answered = true; answeredAt = performance.now();
-    var x = BY[R.st.queue[R.st.pos]], ok = i === x.c;
+    var x = BY[R.st.queue[R.st.pos]], ord = R.ord || [0, 1, 2, 3], ok = ord[i] === x.c, ci = ord.indexOf(x.c);   // i = position on screen
     var dt = (performance.now() - shownAt) / 1000;
     PACE.c = ema(PACE.c, Math.min(Math.max(dt, 0.6), 15)); LS.set('pace', PACE);
     R.st.n++;
     var btns = wrap.querySelectorAll('.fl-opt');
-    btns[x.c].classList.add('correct');
-    btns[x.c].querySelector('.fl-ot').innerHTML = hl(x.o[x.c], x.k) + (SET.en && x.e[x.c] ? '<span class="fl-oe">' + esc(x.e[x.c]) + '</span>' : '');
+    btns[ci].classList.add('correct');
+    btns[ci].querySelector('.fl-ot').innerHTML = hl(x.o[x.c], x.k) + (SET.en && x.e[x.c] ? '<span class="fl-oe">' + esc(x.e[x.c]) + '</span>' : '');
     if (ok) {
       R.st.ok++;
       if (R.step.dynamic && MISSES[x.id]) { delete MISSES[x.id]; saveMisses(); }
