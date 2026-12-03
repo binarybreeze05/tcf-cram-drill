@@ -67,7 +67,10 @@
     mk('Reve', 'R', 'Evening', [3, 4], 'c', { gapH: 2 }),
     mk('Rmiss', 'R', 'Night', null, 'lc', { dynamic: true }),
     mk('Rmorn', 'R', 'Morning', [4], 'c'),
-    mk('R2', 'R', 'Extra', [2], 'lc'), mk('R1', 'R', 'Extra', [1], 'lc')
+    mk('R2', 'R', 'Extra', [2], 'lc'), mk('R1', 'R', 'Extra', [1], 'lc'),
+    // learn only: every card of one section in exam order, no check; open as often as you like
+    mk('L5l', 'L', 'Learn', [5], 'l'), mk('L4l', 'L', 'Learn', [4], 'l'), mk('L3l', 'L', 'Learn', [3], 'l'), mk('L2l', 'L', 'Learn', [2], 'l'), mk('L1l', 'L', 'Learn', [1], 'l'),
+    mk('R4l', 'R', 'Learn', [4], 'l'), mk('R3l', 'R', 'Learn', [3], 'l'), mk('R2l', 'R', 'Learn', [2], 'l'), mk('R1l', 'R', 'Learn', [1], 'l')
   ];
   STEPS.forEach(function (st) {
     if (st.dynamic) { st.title = 'Your misses'; st.sub = 'learn + check · before sleep, and again after the morning check'; return; }
@@ -77,7 +80,7 @@
     st.pick = function (x) { return x.s === st.s && st.secs.indexOf(x.sec) >= 0; };
     var cnt = {}, n = 0;
     F.forEach(function (x) { if (st.pick(x)) { cnt[x.lv] = (cnt[x.lv] || 0) + 1; n++; } });
-    st.sub = LVS.filter(function (l) { return cnt[l] >= 0.05 * n; }).join(' + ') + ' · ' + (st.mode === 'c' ? 'check only' : 'learn + check') +
+    st.sub = LVS.filter(function (l) { return cnt[l] >= 0.05 * n; }).join(' + ') + ' · ' + (st.mode === 'c' ? 'check only' : st.mode === 'l' ? 'learn only, no check' : 'learn + check') +
       (st.when === 'Morning' ? ', then your misses again' : '') + (st.when === 'Extra' ? ' · only if you are ahead' : '') +
       (st.shuffle ? ' · questions and options shuffled, new order each time' : '');
   });
@@ -91,7 +94,7 @@
   function stepIds(step, st) {
     if (st && st.items) return st.items;
     if (step.dynamic) return missIds(step.s);
-    return step.mode === 'lc' ? newIds(step) : learnedIds(step);
+    return step.mode === 'lc' ? newIds(step) : step.mode === 'l' ? allIds(step) : learnedIds(step);
   }
   function blocksOf(ids) { var b = []; for (var i = 0; i < ids.length; i += BLOCK) b.push(ids.slice(i, i + BLOCK)); return b; }
   /* each Check comes right after its own Learn block: L1 C1 L2 C2 ... (misses join the next Check) */
@@ -99,7 +102,7 @@
     var seq = [];
     blocksOf(ids).forEach(function (b, i) {
       if (mode !== 'c') seq.push({ t: 'L', ids: b, b: i });
-      seq.push({ t: 'C', ids: b, b: i });
+      if (mode !== 'l') seq.push({ t: 'C', ids: b, b: i });
     });
     return seq;
   }
@@ -160,6 +163,7 @@
     var st = { v: 2, seg: 0, queue: null, pos: 0, redo: [], ok: 0, n: 0, done: false };
     if (step.dynamic) st.items = missIds(step.s);
     else if (step.mode === 'lc') st.items = again ? allIds(step) : newIds(step);
+    else if (step.mode === 'l') st.items = allIds(step);
     else st.items = learnedIds(step);
     if (step.shuffle) st.items = seededShuffle(st.items, (Math.random() * 4294967296) >>> 0);
     return st;
@@ -220,9 +224,10 @@
       '<li><b>Check</b>: right after each Learn block, the same cards, shuffled. Pick fast. Misses come back in the next Check; everything comes back this evening, and the hardest sections tomorrow morning.</li>' +
       '<li><b>Exam</b>: read the 4 options first. The one with your phrase → pick it. One familiar word is not enough. Nothing rings a bell → answer normally.</li>' +
       '</ol></div>';
-    var rows = '';
+    var rows = '', learnHead = false;
     STEPS.forEach(function (step) {
       if (step.s !== SUBJ) return;
+      if (step.mode === 'l' && !learnHead) { learnHead = true; rows += '<h2 style="font-size:15px;margin:18px 0 2px">Learn only</h2><div class="fl-step-sub" style="margin-bottom:6px">One section, every card, exam order, no check. Any time, as often as you like.</div>'; }
       var st = loadState(step);
       var ids = stepIds(step, st), n = ids.length;
       var all = step.dynamic ? n : allIds(step).length;
@@ -239,9 +244,9 @@
       }
       var pct = done ? 100 : r.allCards ? Math.round(100 * r.doneCards / r.allCards) : 0;
       var acc = st && st.n ? ' · check ' + Math.round(100 * st.ok / st.n) + '% right' : '';
-      var count = step.dynamic ? n + ' questions' : step.mode === 'c' ? (n < all ? n + ' you learned, of ' + all : all + ' questions') :
+      var count = step.dynamic || step.mode === 'l' ? n + ' questions' : step.mode === 'c' ? (n < all ? n + ' you learned, of ' + all : all + ' questions') :
         (n < all && !(st && st.done) ? n + ' new of ' + all : all + ' questions');
-      var canOpen = step.mode === 'lc' && !step.dynamic ? all > 0 : n > 0;
+      var canOpen = (step.mode === 'lc' || step.mode === 'l') && !step.dynamic ? all > 0 : n > 0;
       var go = !canOpen ? (step.mode === 'c' ? 'Learn first' : '—') : done ? 'Done ✓' : st && (st.seg || st.pos) ? 'Resume · ~' + min + ' min' : 'Start · ~' + min + ' min';
       rows += '<button class="fl-step' + (done ? ' done' : '') + '" data-step="' + step.id + '"' + (canOpen ? '' : ' disabled') + '>' +
         '<span class="fl-step-when">' + esc(step.when) + '</span>' +
