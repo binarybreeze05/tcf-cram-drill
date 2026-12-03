@@ -53,14 +53,17 @@
   });
   function mk(id, s, when, secs, mode, more) { var o = { id: id, s: s, when: when, secs: secs, mode: mode }; for (var k in more || {}) o[k] = more[k]; return o; }
   var STEPS = [
-    mk('L5', 'L', 'Now', [5], 'lc'),
-    mk('L5t', 'L', 'Test', [5], 'c', { shuffle: true }),   // Section 5 again, check only: questions and options in random order
-    mk('L4', 'L', 'Now', [4], 'lc'), mk('L3', 'L', 'Now', [3], 'lc'), mk('L2', 'L', 'Now', [2], 'lc'),
+    // each Now section is followed by its Test: check only, questions and options in random order
+    mk('L5', 'L', 'Now', [5], 'lc'), mk('L5t', 'L', 'Test', [5], 'c', { shuffle: true }),
+    mk('L4', 'L', 'Now', [4], 'lc'), mk('L4t', 'L', 'Test', [4], 'c', { shuffle: true }),
+    mk('L3', 'L', 'Now', [3], 'lc'), mk('L3t', 'L', 'Test', [3], 'c', { shuffle: true }),
+    mk('L2', 'L', 'Now', [2], 'lc'), mk('L2t', 'L', 'Test', [2], 'c', { shuffle: true }),
     mk('Leve', 'L', 'Evening', [2, 3, 4, 5], 'c', { gapH: 2 }),
     mk('Lmiss', 'L', 'Night', null, 'lc', { dynamic: true }),
     mk('Lmorn', 'L', 'Morning', [4, 5], 'c'),
     mk('L1', 'L', 'Extra', [1], 'lc'),
-    mk('R4', 'R', 'Now', [4], 'lc'), mk('R3', 'R', 'Now', [3], 'lc'),
+    mk('R4', 'R', 'Now', [4], 'lc'), mk('R4t', 'R', 'Test', [4], 'c', { shuffle: true }),
+    mk('R3', 'R', 'Now', [3], 'lc'), mk('R3t', 'R', 'Test', [3], 'c', { shuffle: true }),
     mk('Reve', 'R', 'Evening', [3, 4], 'c', { gapH: 2 }),
     mk('Rmiss', 'R', 'Night', null, 'lc', { dynamic: true }),
     mk('Rmorn', 'R', 'Morning', [4], 'c'),
