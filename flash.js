@@ -87,16 +87,44 @@
     if (step.dynamic) return missIds(step.s);
     return step.mode === 'lc' ? newIds(step) : learnedIds(step);
   }
+  function blocksOf(ids) { var b = []; for (var i = 0; i < ids.length; i += BLOCK) b.push(ids.slice(i, i + BLOCK)); return b; }
+  /* each Check comes right after its own Learn block: L1 C1 L2 C2 ... (misses join the next Check) */
   function segments(ids, mode) {
-    var blocks = [], seq = [];
-    for (var i = 0; i < ids.length; i += BLOCK) blocks.push(ids.slice(i, i + BLOCK));
-    blocks.forEach(function (b, i) {
-      if (mode !== 'c') seq.push({ t: 'L', ids: b });
-      if (mode === 'c') seq.push({ t: 'C', ids: b });
-      if (mode === 'lc' && i > 0) seq.push({ t: 'C', ids: blocks[i - 1] });   // check the block before: ~1-2 min later
+    var seq = [];
+    blocksOf(ids).forEach(function (b, i) {
+      if (mode !== 'c') seq.push({ t: 'L', ids: b, b: i });
+      seq.push({ t: 'C', ids: b, b: i });
     });
-    if (mode === 'lc' && blocks.length) seq.push({ t: 'C', ids: blocks[blocks.length - 1] });
     return seq;
+  }
+  /* the order used until 2 Dec evening: each Check asked the block before last (L1 L2 C1 L3 C2 ... C_last) */
+  function segmentsLag(ids) {
+    var blocks = blocksOf(ids), seq = [];
+    blocks.forEach(function (b, i) {
+      seq.push({ t: 'L', ids: b, b: i });
+      if (i > 0) seq.push({ t: 'C', ids: blocks[i - 1], b: i - 1 });
+    });
+    if (blocks.length) seq.push({ t: 'C', ids: blocks[blocks.length - 1], b: blocks.length - 1 });
+    return seq;
+  }
+  /* a Learn + Check step begun in the old order moves to the same place in the new one; no card is skipped or lost */
+  function convertLag(st) {
+    var items = st.items || [], cur = segmentsLag(items)[st.seg], nb = Math.ceil(items.length / BLOCK);
+    var redo = (st.redo || []).slice();
+    function addRedo(ids) { ids.forEach(function (id) { if (redo.indexOf(id) < 0) redo.push(id); }); }
+    st.v = 2;
+    if (!cur) return st;                                   // past the last block (misses again): same place in both orders
+    if (cur.t === 'L') {
+      st.seg = 2 * cur.b;                                  // keep learning this block where you are
+      if (cur.b > 0) addRedo(blocksOf(items)[cur.b - 1]);  // the block before was not checked yet: it joins this block's Check
+    } else if (cur.b + 1 < nb) {
+      addRedo(st.queue ? st.queue.slice(st.pos) : cur.ids);     // the rest of this Check joins the next one
+      st.seg = 2 * (cur.b + 1) + 1; st.queue = null; st.pos = 0; // the next block is already learned: go to its Check
+    } else {
+      st.seg = 2 * cur.b + 1;                              // the last Check: same place
+    }
+    st.redo = redo;
+    return st;
   }
 
   /* learned = every answer already shown in a Learn block, kept across steps so nothing is learned twice */
@@ -107,7 +135,7 @@
     [['c', ['C2', 'C1']], ['b2lc', ['B2']], ['b1', ['B1']], ['a', ['A2', 'A1']]].forEach(function (o) {
       var st = LS.get('step-' + o[0], null); if (!st) return;
       var ids = F.filter(function (x) { return o[1].indexOf(x.lv) >= 0; }).map(function (x) { return x.id; });
-      segments(ids, 'lc').forEach(function (s, i) {
+      segmentsLag(ids).forEach(function (s, i) {
         if (s.t !== 'L') return;
         var got = (st.done || i < st.seg) ? s.ids : (i === st.seg && st.queue ? st.queue.slice(0, st.pos) : []);
         got.forEach(function (id) { LEARNED[id] = 1; any[BY[id].s] = 1; });
@@ -123,13 +151,17 @@
     if (!LEARNED[id]) { LEARNED[id] = 1; LS.set('learned', LEARNED); }
   }
   function freshState(step, again) {
-    var st = { seg: 0, queue: null, pos: 0, redo: [], ok: 0, n: 0, done: false };
+    var st = { v: 2, seg: 0, queue: null, pos: 0, redo: [], ok: 0, n: 0, done: false };
     if (step.dynamic) st.items = missIds(step.s);
     else if (step.mode === 'lc') st.items = again ? allIds(step) : newIds(step);
     else st.items = learnedIds(step);
     return st;
   }
-  function loadState(step) { return LS.get('step-' + step.id, null); }
+  function loadState(step) {
+    var st = LS.get('step-' + step.id, null);
+    if (st && step.mode === 'lc' && !st.done && st.v !== 2) { convertLag(st); LS.set('step-' + step.id, st); }
+    return st;
+  }
 
   /* remaining cards / minutes for a step */
   function remaining(step, st) {
@@ -178,7 +210,7 @@
     var html = '<div class="fl-home">' + tabs +
       '<div class="fl-rule"><h2>How it works</h2><ol>' +
       '<li><b>Learn</b>: only the right answer flashes. Lock in the <mark>2-word phrase</mark>.</li>' +
-      '<li><b>Check</b>: pick it from the 4 options, fast. A Check asks the block <i>before</i> the one you just learned (Check 1 comes after Learn 2): the short gap makes it stick. It all comes back this evening, and the hardest sections tomorrow morning.</li>' +
+      '<li><b>Check</b>: right after each Learn block, the same cards, shuffled. Pick fast. Misses come back in the next Check; everything comes back this evening, and the hardest sections tomorrow morning.</li>' +
       '<li><b>Exam</b>: read the 4 options first. The one with your phrase → pick it. One familiar word is not enough. Nothing rings a bell → answer normally.</li>' +
       '</ol></div>';
     var rows = '';
@@ -221,7 +253,7 @@
       '<p>Phrase, not word: in 7 of 10 B2+ questions a wrong option contains a word that is a right answer somewhere else. ' +
       'The highlighted 2-word phrase picks the right option in 97 of 100.</p>' +
       '<p>⚠ cards: the phrase is one word or shows up in a wrong option elsewhere, so the wrong options are listed, struck out.</p>' +
-      '<p>Spacing: each question is checked about 2 minutes after you learn it, again 2 or more hours later, misses once more before sleep, then after sleep. Finish the morning by about 8:00.</p></details></div>';
+      '<p>Spacing: each question is checked right after its Learn block, again 2 or more hours later, misses once more before sleep, then after sleep. Finish the morning by about 8:00.</p></details></div>';
     wrap.innerHTML = html;
     Array.prototype.forEach.call(wrap.querySelectorAll('.fl-tab'), function (b) {
       b.addEventListener('click', function () { SUBJ = b.getAttribute('data-subj'); LS.set('subj', SUBJ); renderHome(); });
@@ -294,8 +326,7 @@
     var seg = curSeg(), r = remaining(R.step, R.st);
     var segIdx = 0, segTot = 0;
     R.seq.forEach(function (s, i) { if (s.t === seg.t) { segTot++; if (i <= R.st.seg) segIdx++; } });
-    $('run-seg').textContent = seg.extra ? '· Check again (misses)' : (seg.t === 'L' ? '· Learn ' : '· Check ') + segIdx + '/' + segTot +
-      (seg.t === 'C' && R.step.mode === 'lc' ? ' · cards from Learn ' + segIdx : '');
+    $('run-seg').textContent = seg.extra ? '· Check again (misses)' : (seg.t === 'L' ? '· Learn ' : '· Check ') + segIdx + '/' + segTot;
     $('progress-fill').style.width = (r.allCards ? 100 * r.doneCards / r.allCards : 0) + '%';
     var acc = R.st.n ? ' · ' + Math.round(100 * R.st.ok / R.st.n) + '% right' : '';
     $('stat').textContent = '~' + minutes(r) + ' min left' + acc;
